@@ -1,0 +1,74 @@
+name: Job Hunt — Scrape & Rank
+
+on:
+  schedule:
+    - cron: '0 9 * * 1,3'   # Mon + Wed at 9 AM UTC — edit or remove as needed
+  workflow_dispatch:         # Manual trigger from the GitHub Actions UI
+
+permissions:
+  contents: write            # Needed to commit jobs.db + output files back to the repo
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -e .
+
+      - name: Run pipeline
+        env:
+          # ── SECRETS: set these in GitHub → Settings → Secrets and variables → Actions ──────
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          YOUR_NAME: ${{ secrets.YOUR_NAME }}
+          YOUR_EMAIL: ${{ secrets.YOUR_EMAIL }}
+          YOUR_PHONE: ${{ secrets.YOUR_PHONE }}
+          YOUR_PROFILE: ${{ secrets.YOUR_PROFILE }}
+
+          # ── EDIT: customize the search for your role and location ────────────────────────────
+          # Which job boards to scrape. Options: indeed, linkedin, glassdoor, zip_recruiter
+          JOB_SITES: '["indeed","linkedin"]'
+
+          # Broad terms sent to job boards — should be wider than TARGET_ROLES below
+          SEARCH_TERMS: '["Software Engineer","Senior Software Engineer","Backend Engineer"]'  # ← EDIT
+
+          # Countries or cities to search in
+          SEARCH_LOCATIONS: '["United States","Remote"]'  # ← EDIT
+
+          # Results fetched per search term (total ≈ RESULTS_PER_SEARCH × number of terms)
+          RESULTS_PER_SEARCH: '50'
+
+          # ── EDIT: fine-grained filters applied after scraping ────────────────────────────────
+          # Only jobs whose title contains one of these strings pass through
+          TARGET_ROLES: '["Software Engineer","Senior Software Engineer","Staff Engineer"]'  # ← EDIT
+
+          # Only jobs in these locations pass through (blank job location always passes)
+          TARGET_LOCATIONS: '["Remote","New York","San Francisco","Austin"]'  # ← EDIT
+
+          # Jobs whose location matches ANY of these are hard-blocked (even if they match above)
+          # Leave as '[]' to disable. Example: '["London","Toronto"]'
+          EXCLUDE_LOCATIONS: '[]'  # ← EDIT
+
+          # How many top-ranked jobs to generate email drafts for (1–20)
+          TOP_N_APPLICATIONS: '10'
+
+          DATABASE_URL: sqlite:///./jobs.db
+        run: python -m src.main
+
+      - name: Commit results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f jobs.db output/applications.json output/applications.csv
+          git diff --staged --quiet \
+            && echo "No new jobs — nothing to commit." \
+            || (git commit -m "run: $(date -u +%Y-%m-%d)" && git push)
